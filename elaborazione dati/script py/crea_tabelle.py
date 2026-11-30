@@ -11,6 +11,7 @@ from pulisci_dati import CARTELLA_DATI, formatta_sei_decimali
 from crea_intervalli import FASI_SONNO, crea_indice_intervalli
 
 EPSILON = 1e-6  # Evita divisori nulli.
+QUOTA_TRAINING = 12527 / 21357  # Rapporto di righe dei due CSV originali.
 
 # Colonne del modello.
 COLONNE_MODELLO = [
@@ -148,32 +149,47 @@ def calcola_variabili_modello(a: pd.DataFrame) -> pd.DataFrame:
         raise ValueError("Nonfinite feature value")
     return f
 
-def salva_training_test(features: pd.DataFrame, manifest_path: Path, out: Path) -> None:
-    """Dalla tabella unica seleziona le righe del manifesto e salva training e test."""
-    manifest = pd.read_csv(manifest_path, dtype={"subject_id": str})
-    required = ["split", "reference_row", "subject_id", "epoch_start_seconds"]
-    if manifest.columns.tolist() != required:
-        raise ValueError("Unexpected row-manifest schema")
-    available = features.copy()
-    if available.duplicated(["subject_id", "epoch_start_seconds"]).any():
-        raise ValueError("Duplicate source epoch")
-    available = available.set_index(["subject_id", "epoch_start_seconds"])
-    # Persona e tempo identificano un intervallo della registrazione.
-    sets = {split: set(group.subject_id) for split, group in manifest.groupby("split")}
-    # Una persona puo stare solo nel training o solo nel test.
-    if sets.get("train", set()) & sets.get("test", set()):
-        raise ValueError("Participant leakage between train and test")
-    for split, name in [("train", "train6_reconstructed.csv"), ("test", "test6_reconstructed.csv")]:
-        rows = manifest[manifest.split == split].sort_values("reference_row")
-        if rows.empty or rows.reference_row.tolist() != list(range(len(rows))):
-            raise ValueError(f"Missing/duplicate manifest row in {split}")
-        keys = list(zip(rows.subject_id, rows.epoch_start_seconds))
-        missing = [key for key in keys if key not in available.index]
-        if missing:
-            raise ValueError(f"{len(missing)} manifest epochs missing, e.g. {missing[:3]}")
-        output = available.loc[keys, COLONNE_MODELLO + ["target"]].reset_index(drop=True)
-        output.target = output.target.astype(int)
-        output.to_csv(out / name, index=False)
+def dividi_training_test(tabella, quota_training=QUOTA_TRAINING, seed=None):
+    """Estrae persone a caso e avvicina il rapporto di righe alla quota richiesta."""
+    if not 0 < quota_training < 1:
+        raise ValueError("La quota training deve essere compresa tra 0 e 1 esclusi.")
+    chiavi = ["subject_id", "epoch_start_seconds"]
+    if tabella[chiavi].isna().any().any() or tabella.duplicated(chiavi).any():
+        raise ValueError("Persona e tempo mancanti o duplicati.")
+    conteggi = tabella.groupby("subject_id").size()
+    if len(conteggi) < 2:
+        raise ValueError("Servono almeno due persone per separare training e test.")
+    casuale = np.random.default_rng(seed)
+    # Prova gruppi casuali e tiene quello col rapporto di righe piu vicino.
+    migliore = None
+    for _ in range(100):
+        ordine = conteggi.iloc[casuale.permutation(len(conteggi))]
+        scarti = abs(ordine.cumsum().to_numpy()[:-1] - len(tabella) * quota_training)
+        taglio = int(np.argmin(scarti)) + 1
+        if migliore is None or scarti[taglio - 1] < migliore[0]:
+            migliore = (scarti[taglio - 1], ordine.index[:taglio])
+    # Una persona resta interamente in uno dei due insiemi.
+    nel_training = tabella.subject_id.isin(migliore[1])
+    training, test = tabella.loc[nel_training], tabella.loc[~nel_training]
+    if not training[COLONNE_MODELLO].merge(test[COLONNE_MODELLO], how="inner").empty:
+        raise ValueError("Righe con variabili identiche tra training e test.")
+    # Mescola anche l'ordine delle righe di ciascuna tabella.
+    return tuple(parte.iloc[casuale.permutation(len(parte))].reset_index(drop=True)
+                 for parte in [training, test])
+
+def salva_training_test(tabella, uscita, quota_training=QUOTA_TRAINING, seed=None):
+    """Divide a caso, salva i CSV e annota la provenienza delle righe estratte."""
+    training, test = dividi_training_test(tabella, quota_training, seed)
+    provenienza = []
+    for split, parte in [("train", training), ("test", test)]:
+        parte[COLONNE_MODELLO + ["target"]].to_csv(uscita / f"{split}.csv", index=False)
+        righe = parte[["subject_id", "epoch_start_seconds"]].copy()
+        righe.insert(0, "riga_csv", range(len(righe)))
+        righe.insert(0, "split", split)
+        provenienza.append(righe)
+        print(f"{split}: {len(parte)} righe ({len(parte) / len(tabella):.2%}), {parte.subject_id.nunique()} persone", flush=True)
+    # E un resoconto dell'estrazione, non una selezione da rileggere al prossimo avvio.
+    pd.concat(provenienza, ignore_index=True).to_csv(uscita / "suddivisione.csv", index=False)
 
 def esegui_tabelle() -> None:
     """Calcola le variabili di tutte le persone, le unisce e salva i CSV finali."""
@@ -181,9 +197,12 @@ def esegui_tabelle() -> None:
     parser.add_argument("--input-dir", type=Path, default=CARTELLA_DATI / "intervalli_30s")
     parser.add_argument("--output-dir", type=Path, default=CARTELLA_DATI / "tabelle")
     parser.add_argument("--clean-dir", type=Path, default=CARTELLA_DATI / "puliti")
-    parser.add_argument("--manifest", type=Path, default=Path(__file__).with_name("historical_rows.csv"))
+    parser.add_argument("--train-ratio", type=float, default=QUOTA_TRAINING)
+    parser.add_argument("--seed", type=int, help="Facoltativo: ripete la stessa estrazione")
     parser.add_argument("--no-splits", action="store_true")
     args = parser.parse_args()
+    if not args.no_splits and not 0 < args.train_ratio < 1:
+        parser.error("--train-ratio deve essere compreso tra 0 e 1 esclusi")
     ingresso, uscita = args.input_dir.resolve(), args.output_dir.resolve()
     repo = Path(__file__).resolve().parents[2]
     protette = [CARTELLA_DATI.parent / "dataset finale", repo / "Ninety", args.clean_dir.resolve()]
@@ -206,7 +225,7 @@ def esegui_tabelle() -> None:
     uscita.mkdir(parents=True, exist_ok=True)
     completa.to_csv(uscita / "all_features_with_provenance.csv", index=False)
     if not args.no_splits:
-        salva_training_test(completa, args.manifest, uscita)
+        salva_training_test(completa, uscita, args.train_ratio, args.seed)
     print(f"Salvate {len(completa)} righe con 25 variabili in {uscita}", flush=True)
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from pulisci_dati import formatta_sei_decimali, pulisci_persona
 from crea_intervalli import FASI_SONNO, allinea_persona
-from crea_tabelle import COLONNE_MODELLO, salva_training_test, calcola_variabili_modello, calcola_statistiche_persona, calcola_variazioni_movimento, calcola_statistiche, seleziona_intervallo
+from crea_tabelle import COLONNE_MODELLO, dividi_training_test, salva_training_test, calcola_variabili_modello, calcola_statistiche_persona, calcola_variazioni_movimento, calcola_statistiche, seleziona_intervallo
 
 
 class PipelineTests(unittest.TestCase):
@@ -100,37 +100,61 @@ class PipelineTests(unittest.TestCase):
         # Il tempo relativo mantiene il buco di 60 secondi.
         self.assertEqual(features.time_hours_from_start.iloc[2], .025)
 
-    def test_manifest_preserves_order_without_copying_features(self):
-        features = pd.DataFrame(0., index=range(3), columns=COLONNE_MODELLO)
-        features["subject_id"] = ["a", "b", "a"]
-        features["epoch_start_seconds"] = [30., 30., 60.]
-        features["target"] = [0, 2, 1]
-        features["time_hours_from_start"] = [0., 0., .008333]
-        manifest = pd.DataFrame([
-            ["train", 0, "a", 60.], ["train", 1, "a", 30.], ["test", 0, "b", 30.]],
-            columns=["split", "reference_row", "subject_id", "epoch_start_seconds"])
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            manifest.to_csv(root / "manifest.csv", index=False)
-            salva_training_test(features, root / "manifest.csv", root)
-            output = pd.read_csv(root / "train6_reconstructed.csv")
-            self.assertEqual(output.columns.tolist(), COLONNE_MODELLO + ["target"])
-            self.assertEqual(output.target.tolist(), [1, 0])
-            self.assertEqual(output.time_hours_from_start.tolist(), [.008333, 0.])
+    def tabella_per_split(self):
+        tabella = pd.DataFrame(0., index=range(60), columns=COLONNE_MODELLO)
+        tabella[COLONNE_MODELLO[0]] = np.arange(60, dtype=float)
+        tabella["subject_id"] = [str(i // 5) for i in range(60)]
+        tabella["epoch_start_seconds"] = [(i % 5) * 30 for i in range(60)]
+        tabella["target"] = [i % 4 for i in range(60)]
+        return tabella
 
-    def test_manifest_rejects_participant_leakage(self):
-        features = pd.DataFrame(0., index=range(2), columns=COLONNE_MODELLO)
-        features["subject_id"] = ["same", "same"]
-        features["epoch_start_seconds"] = [30., 60.]
-        features["target"] = [0, 1]
-        manifest = pd.DataFrame([
-            ["train", 0, "same", 30.], ["test", 0, "same", 60.]],
-            columns=["split", "reference_row", "subject_id", "epoch_start_seconds"])
+    def test_split_separa_persone_e_conserva_tutte_le_righe(self):
+        tabella = self.tabella_per_split()
+        train, test = dividi_training_test(tabella, .6, seed=1)
+        self.assertFalse(set(train.subject_id) & set(test.subject_id))
+        self.assertEqual(len(train) + len(test), len(tabella))
+        self.assertLessEqual(abs(len(train) / len(tabella) - .6), 5 / len(tabella))
+        self.assertEqual(set(pd.concat([train, test])[COLONNE_MODELLO[0]]), set(range(60)))
+        ripetuti = dividi_training_test(tabella, .6, seed=1)
+        pd.testing.assert_frame_equal(train, ripetuti[0])
+        pd.testing.assert_frame_equal(test, ripetuti[1])
+
+    def test_seed_diversi_cambiano_la_selezione(self):
+        tabella = self.tabella_per_split()
+        primo, _ = dividi_training_test(tabella, .6, seed=1)
+        secondo, _ = dividi_training_test(tabella, .6, seed=2)
+        self.assertNotEqual(set(primo.subject_id), set(secondo.subject_id))
+
+    def test_split_rifiuta_quote_errate_e_identificativi_duplicati(self):
+        tabella = self.tabella_per_split()
+        for quota in [0, 1, -1, float("nan")]:
+            with self.assertRaises(ValueError):
+                dividi_training_test(tabella, quota)
+        with self.assertRaisesRegex(ValueError, "duplicati"):
+            dividi_training_test(pd.concat([tabella, tabella.iloc[[0]]]), .6)
+        with self.assertRaisesRegex(ValueError, "due persone"):
+            dividi_training_test(tabella[tabella.subject_id == "0"], .6)
+
+    def test_split_rifiuta_variabili_identiche_tra_i_due_insiemi(self):
+        tabella = self.tabella_per_split().iloc[[0, 5]].copy()
+        tabella.loc[:, COLONNE_MODELLO] = 0.
+        with self.assertRaisesRegex(ValueError, "identiche"):
+            dividi_training_test(tabella, .5)
+
+    def test_esportazione_salva_la_provenienza_nell_ordine_del_csv(self):
+        tabella = self.tabella_per_split()
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            manifest.to_csv(root / "manifest.csv", index=False)
-            with self.assertRaisesRegex(ValueError, "leakage"):
-                salva_training_test(features, root / "manifest.csv", root)
+            salva_training_test(tabella, root, .6, seed=4)
+            righe = pd.read_csv(root / "suddivisione.csv", dtype={"subject_id": str})
+            for split in ["train", "test"]:
+                output = pd.read_csv(root / f"{split}.csv", float_precision="round_trip")
+                selezione = righe[righe.split == split]
+                self.assertEqual(selezione.riga_csv.tolist(), list(range(len(output))))
+                sorgenti = tabella.set_index(["subject_id", "epoch_start_seconds"])
+                chiavi = list(zip(selezione.subject_id, selezione.epoch_start_seconds))
+                attesi = sorgenti.loc[chiavi, COLONNE_MODELLO + ["target"]].reset_index(drop=True)
+                pd.testing.assert_frame_equal(output, attesi)
 
 
 if __name__ == "__main__":

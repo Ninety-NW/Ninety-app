@@ -72,18 +72,29 @@ in presenza di buchi non coincide sempre con il vero tempo trascorso.
 Il salto aggiorna il contatore dopo la riga corrente.
 I nomi delle colonne restano in inglese per compatibilita con il modello.
 
-historical_rows.csv indica split, posizione, persona e tempo dell'intervallo.
-La selezione e stata ricavata dalle tabelle di riferimento: il manifesto non
-contiene i valori delle variabili e non effettua un nuovo campionamento casuale.
-Riproduce la selezione storica, incluso il limite di 5.000 righe di sonno leggero
-nel training. Le persone di training e test sono separate.
-Il terzo script calcola i valori dai campioni puliti, senza leggere train6.csv/test6.csv.
-Per generare solo le variabili, senza selezionare training e test: --no-splits.
+DIVISIONE CASUALE DI TRAINING E TEST
+Ogni esecuzione estrae di nuovo le persone e mescola le righe dei due CSV.
+La quota training predefinita e 12527 / 21357, circa 58.66%; test circa 41.34%.
+Il rapporto proviene dal numero di righe dei CSV originali.
+Le persone vengono tenute intere: il rapporto effettivo delle righe puo variare
+leggermente, perche le registrazioni non hanno tutte la stessa durata.
+Si provano 100 gruppi casuali, scegliendo quello col rapporto piu vicino;
+la scelta usa solo i conteggi delle righe, non le prestazioni del modello.
+Non si scartano righe per imporre una durata uguale o limitare una classe:
+si usano tutte le 25.497 epoche valide disponibili.
+Nessuna persona e nessun intervallo possono appartenere a entrambi gli insiemi.
+Il codice controlla anche che non esistano vettori di variabili identici tra i due.
+Per cambiare rapporto: --train-ratio 0.7 (70% training, 30% test).
+Senza --seed l'estrazione e nuova. --seed 42 permette di ripeterla per una verifica.
+Per generare solo le variabili, senza creare training e test: --no-splits.
+Il terzo script non legge i CSV originali per selezionare o calcolare i dati.
 
 OUTPUT FINALI (dati/tabelle/)
-- train6_reconstructed.csv: 12.527 righe, 25 variabili + target.
-- test6_reconstructed.csv: 8.830 righe, 25 variabili + target.
+- train.csv: training casuale, 25 variabili + target.
+- test.csv: test casuale, 25 variabili + target.
 - all_features_with_provenance.csv: tutte le epoche valide con persona e tempo.
+- suddivisione.csv: split, posizione nel CSV, persona e tempo di ogni riga.
+  E un resoconto dell'estrazione appena fatta, non un ingresso del programma.
 
 VERIFICHE FACOLTATIVE
 Gli strumenti in verifiche/ non sono necessari per produrre i dati.
@@ -92,10 +103,10 @@ python "elaborazione dati/script py/verifiche/compare_reference.py" --features "
 
 VERIFICA DEI TRE PASSAGGI
 Verifica su 31 persone: 31 NPZ puliti e 31 CSV con gli intervalli allineati.
-Le 25.497 epoche valide coincidono con quelle dell'elaborazione precedente.
-Training e test coincidono con le 21.357 righe originali, nello stesso ordine.
-Errore assoluto massimo delle variabili: 8.881784197001252e-16.
-Undici test automatici passati. Rapporto: dati/tabelle/verifica_tabelle.json.
+Le 25.497 epoche mantengono le stesse variabili dell'elaborazione verificata.
+La divisione casuale conserva ogni epoca una sola volta e separa le persone.
+La selezione dei due insiemi cambia, quindi non coincide con i vecchi train6/test6.
+Quattordici test automatici controllano calcoli, allineamento e divisione casuale.
 
 FONTE
 Sleep-Accel 1.0.0, Olivia Walch (2019), University of Michigan, 31 partecipanti.
