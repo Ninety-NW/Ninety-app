@@ -1,33 +1,31 @@
-"""Audit independently calculated features against the historical Ninety CSVs.
-
-Recover row provenance and ordering, not feature values, from the reference tables.
-The resulting manifest can reproduce the historical split without reading the CSVs.
-"""
+"""Confronta i risultati con le tabelle di riferimento."""
 from __future__ import annotations
 
 import argparse
 import json
 from pathlib import Path
+import sys
 
 import numpy as np
 import pandas as pd
 
-from build_dataset import FEATURES
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from crea_tabelle import COLONNE_MODELLO
 
 KEYS = ["time_hours_from_start", "hr_hist10m_mean_raw", "motion_epoch_mag_mean_log1p"]
 
 
-def fingerprints(frame: pd.DataFrame) -> list[tuple[int, ...]]:
+def crea_chiavi_confronto(frame: pd.DataFrame) -> list[tuple[int, ...]]:
     values = np.rint(frame[KEYS].to_numpy() * 1e8).astype(np.int64)
     return [tuple(row) for row in values]
 
 
-def audit(features: pd.DataFrame, references: dict[str, Path], out: Path,
+def confronta_tabelle(features: pd.DataFrame, references: dict[str, Path], out: Path,
           atol: float = 1e-7) -> dict:
     index: dict[tuple[int, ...], list[int]] = {}
-    for i, key in enumerate(fingerprints(features)):
+    for i, key in enumerate(crea_chiavi_confronto(features)):
         index.setdefault(key, []).append(i)
-    summary = {"absolute_tolerance": atol, "feature_count": len(FEATURES), "splits": {}}
+    summary = {"absolute_tolerance": atol, "feature_count": len(COLONNE_MODELLO), "splits": {}}
     manifest = {"format_version": 1,
                 "provenance": "Row selection and ordering inferred from historical reference CSVs. Feature values are recomputed from raw data.",
                 "splits": {}}
@@ -35,16 +33,16 @@ def audit(features: pd.DataFrame, references: dict[str, Path], out: Path,
     provenance_rows = []
     for split, path in references.items():
         ref = pd.read_csv(path, float_precision="round_trip")
-        if ref.columns.tolist() != FEATURES + ["target"]:
+        if ref.columns.tolist() != COLONNE_MODELLO + ["target"]:
             raise ValueError(f"Unexpected historical schema in {path}")
         source_indices = []
         matched_reference_indices = []
         missing = []
         ambiguous = []
         manifest["splits"][split] = []
-        for row_index, key in enumerate(fingerprints(ref)):
+        for row_index, key in enumerate(crea_chiavi_confronto(ref)):
             candidates = index.get(key, [])
-            # A target mismatch is a provenance problem, not an allowed difference.
+            # Anche la fase del sonno deve coincidere.
             candidates = [i for i in candidates if int(features.iloc[i].target) == int(ref.iloc[row_index].target)]
             if len(candidates) != 1:
                 (missing if not candidates else ambiguous).append(row_index)
@@ -57,11 +55,11 @@ def audit(features: pd.DataFrame, references: dict[str, Path], out: Path,
                      "epoch_start_seconds": float(source.epoch_start_seconds)}
             manifest["splits"][split].append(entry)
             provenance_rows.append({"split": split, "reference_row": row_index, **entry})
-        old = ref.iloc[matched_reference_indices][FEATURES].to_numpy()
-        new = features.iloc[source_indices][FEATURES].to_numpy()
+        old = ref.iloc[matched_reference_indices][COLONNE_MODELLO].to_numpy()
+        new = features.iloc[source_indices][COLONNE_MODELLO].to_numpy()
         delta = np.abs(new - old)
         close = np.isclose(new, old, atol=atol, rtol=0)
-        for j, name in enumerate(FEATURES):
+        for j, name in enumerate(COLONNE_MODELLO):
             column_rows.append({"split": split, "feature": name,
                                 "compared_rows": len(new), "matching_rows": int(close[:, j].sum()),
                                 "max_absolute_error": float(delta[:, j].max()) if len(new) else None,
@@ -72,7 +70,7 @@ def audit(features: pd.DataFrame, references: dict[str, Path], out: Path,
             "fully_matching_rows": int(close.all(axis=1).sum()),
             "missing_rows": missing, "ambiguous_rows": ambiguous,
             "subjects": subjects,
-            "differing_columns": [FEATURES[j] for j in range(len(FEATURES)) if not close[:, j].all()],
+            "differing_columns": [COLONNE_MODELLO[j] for j in range(len(COLONNE_MODELLO)) if not close[:, j].all()],
         }
         if len(new):
             diffs = []
@@ -81,7 +79,7 @@ def audit(features: pd.DataFrame, references: dict[str, Path], out: Path,
                     diffs.append({"reference_row": matched_reference_indices[local_index],
                                   "subject_id": str(features.iloc[source_indices[local_index]].subject_id),
                                   "epoch_start_seconds": float(features.iloc[source_indices[local_index]].epoch_start_seconds),
-                                  "feature": FEATURES[j], "reference": old[local_index, j],
+                                  "feature": COLONNE_MODELLO[j], "reference": old[local_index, j],
                                   "reconstructed": new[local_index, j], "absolute_error": delta[local_index, j]})
             pd.DataFrame(diffs, columns=["reference_row", "subject_id", "epoch_start_seconds", "feature", "reference", "reconstructed", "absolute_error"]).to_csv(out / f"{split}_differences.csv", index=False)
     train_subjects = set(summary["splits"].get("train", {}).get("subjects", []))
@@ -91,7 +89,7 @@ def audit(features: pd.DataFrame, references: dict[str, Path], out: Path,
     pd.DataFrame(column_rows).to_csv(out / "comparison_by_column.csv", index=False)
     pd.DataFrame(provenance_rows).to_csv(out / "historical_row_provenance.csv", index=False)
     (out / "comparison_summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
-    # Never silently produce an incomplete historical split.
+    # Salva il manifesto solo se sono state trovate tutte le righe.
     if summary["all_rows_located"]:
         (out / "historical_split_manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     compact = {"all_rows_located": summary["all_rows_located"], "subject_overlap": summary["subject_overlap"],
@@ -102,7 +100,7 @@ def audit(features: pd.DataFrame, references: dict[str, Path], out: Path,
     return summary
 
 
-def main() -> None:
+def esegui_confronto() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--features", type=Path, required=True)
     parser.add_argument("--reference-dir", type=Path, required=True)
@@ -111,8 +109,8 @@ def main() -> None:
     args = parser.parse_args()
     args.output_dir.mkdir(parents=True, exist_ok=True)
     f = pd.read_csv(args.features, dtype={"subject_id": str}, float_precision="round_trip")
-    audit(f, {"train": args.reference_dir / "train6.csv", "test": args.reference_dir / "test6.csv"}, args.output_dir, args.atol)
+    confronta_tabelle(f, {"train": args.reference_dir / "train6.csv", "test": args.reference_dir / "test6.csv"}, args.output_dir, args.atol)
 
 
 if __name__ == "__main__":
-    main()
+    esegui_confronto()

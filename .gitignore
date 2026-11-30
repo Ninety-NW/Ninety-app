@@ -3,3 +3,6 @@ build/
 DerivedData/
 xcuserdata/
 *.xcuserstate
+
+# Registrazioni Sleep-Accel e risultati locali dell'elaborazione Python
+/elaborazione dati/dati/*

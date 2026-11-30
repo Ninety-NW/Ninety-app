@@ -114,7 +114,7 @@
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		00B6430C2F7EC58800CC8B51 /* NinetyWatch Watch App */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = "NinetyWatch Watch App"; sourceTree = "<group>"; };
-		D23DFE0B2F967A6F004C4401 /* dataset */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = dataset; sourceTree = "<group>"; };
+		D23DFE0B2F967A6F004C4401 /* dataset finale */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); name = "dataset finale"; path = "elaborazione dati/dataset finale"; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -175,7 +175,7 @@
 				00B6430C2F7EC58800CC8B51 /* NinetyWatch Watch App */,
 				00B6431F2F7EC82E00CC8B51 /* Frameworks */,
 				5BB3ED672C3AD54600CD4274 /* Products */,
-				D23DFE0B2F967A6F004C4401 /* dataset */,
+				D23DFE0B2F967A6F004C4401 /* dataset finale */,
 			);
 			sourceTree = "<group>";
 		};
@@ -281,7 +281,7 @@
 			);
 			fileSystemSynchronizedGroups = (
 				00B6430C2F7EC58800CC8B51 /* NinetyWatch Watch App */,
-				D23DFE0B2F967A6F004C4401 /* dataset */,
+				D23DFE0B2F967A6F004C4401 /* dataset finale */,
 			);
 			name = "NinetyWatch Watch App";
 			packageProductDependencies = (
