@@ -30,16 +30,20 @@ def crea_indice_intervalli(persona, tempi_movimento, tempi_battito, fasi):
     tempi = fasi[:, 0]
     if tempi[0] != 0 or np.any(np.diff(tempi) != 30):
         raise ValueError(f"Etichette non consecutive ogni 30 secondi: {persona}")
+
     # searchsorted trova il primo campione a partire dal tempo indicato.
     movimento_da = np.searchsorted(tempi_movimento, tempi, side="left")
     movimento_a = np.searchsorted(tempi_movimento, tempi + 30, side="left")
     battito_da = np.searchsorted(tempi_battito, tempi, side="left")
     battito_a = np.searchsorted(tempi_battito, tempi + 30, side="left")
+
     # Converte le fasi originali nei quattro codici del modello; -1 = sconosciuto.
     target = pd.Series(fasi[:, 1]).map(FASI_SONNO).fillna(-1).astype(int)
+
     # Tiene traccia degli intervalli utilizzabili.
     valido = ((tempi > 0) & (target.to_numpy() >= 0)
               & (movimento_a > movimento_da) & (battito_a > battito_da))
+
     # Una riga per intervallo, condivisa dai due sensori e dall'etichetta.
     return pd.DataFrame({
         "subject_id": persona, "epoch_start_seconds": tempi,

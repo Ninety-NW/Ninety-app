@@ -8,6 +8,7 @@ import numpy as np  # Campioni numerici e file NPZ.
 
 CARTELLA_DATI = Path(__file__).resolve().parents[1] / "dati"
 
+
 def formatta_sei_decimali(values: np.ndarray) -> np.ndarray:
     """Porta i valori a sei decimali."""
     return np.char.mod("%.6f", values).astype(np.float64)
@@ -16,9 +17,11 @@ def formatta_sei_decimali(values: np.ndarray) -> np.ndarray:
 def leggi_sensore(path: Path, delimiter: str | None) -> np.ndarray:
     """Dal file del sensore restituisce i campioni puliti, ordinati per tempo."""
     values = np.loadtxt(path, delimiter=delimiter, ndmin=2)
+
     # Toglie valori non validi e tempi negativi.
     values = values[np.isfinite(values).all(axis=1) & (values[:, 0] >= 0)]
     values = formatta_sei_decimali(values)
+
     # Ordina per tempo e rimuove i duplicati.
     values = values[np.argsort(values[:, 0], kind="stable")]
     if len(values):
@@ -31,11 +34,13 @@ def pulisci_persona(grezzi: Path, persona: str) -> dict:
     movimento = leggi_sensore(grezzi / "motion" / f"{persona}_acceleration.txt", None)
     battito = leggi_sensore(grezzi / "heart_rate" / f"{persona}_heartrate.txt", ",")
     fasi = np.loadtxt(grezzi / "labels" / f"{persona}_labeled_sleep.txt", ndmin=2)
+
     # Nel dataset lo zero delle etichette e comune ai due sensori.
     if not len(fasi) or fasi[0, 0] != 0:
         raise ValueError(f"Manca il riferimento iniziale a zero: {persona}")
     if len(movimento) < 2 or len(battito) < 2:
         raise ValueError(f"Campioni insufficienti: {persona}")
+
     # Salta il primo campione, come nelle tabelle di riferimento.
     return {"movimento": movimento[1:], "battito": battito[1:], "fasi": fasi}
 

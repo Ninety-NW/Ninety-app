@@ -29,10 +29,12 @@ COLONNE_MODELLO = [
     "hr_hist10m_mean_raw", "motion_epoch_mag_max_log1p",
 ]
 
+
 def seleziona_intervallo(tempi: np.ndarray, valori: np.ndarray, inizio: float, fine: float) -> np.ndarray:
     """Dai tempi restituisce i campioni tra inizio incluso e fine esclusa."""
     primo, ultimo = np.searchsorted(tempi, [inizio, fine], side="left")
     return valori[primo:ultimo]
+
 
 def calcola_statistiche(v: np.ndarray) -> dict[str, float] | None:
     """Dai campioni calcola media, deviazione standard, massimo, somma e range."""
@@ -42,9 +44,11 @@ def calcola_statistiche(v: np.ndarray) -> dict[str, float] | None:
             "max": float(np.max(v)), "sum": float(np.sum(v)),
             "range": float(np.ptp(v))}
 
+
 def statistiche_vuote(media=0.0):
     """Se manca lo storico, usa questa media e mette le altre statistiche a zero."""
     return {"mean": media, "std": 0.0, "max": 0.0, "sum": 0.0, "range": 0.0}
+
 
 def calcola_variazioni_movimento(t: np.ndarray, magnitude: np.ndarray, start: float, end: float) -> dict[str, float]:
     """Dai campioni calcola quanto cambia il movimento al secondo e lo riassume."""
@@ -55,21 +59,25 @@ def calcola_variazioni_movimento(t: np.ndarray, magnitude: np.ndarray, start: fl
     jerk = np.abs(np.diff(magnitude[lo:hi])) / np.maximum(np.diff(t[lo:hi]), EPSILON)
     return calcola_statistiche(jerk)
 
+
 def calcola_statistiche_persona(puliti: Path, subject: str, intervalli: pd.DataFrame) -> pd.DataFrame:
     """Da campioni e intervalli prepara le statistiche in memoria per una persona."""
     with np.load(puliti / f"{subject}.npz", allow_pickle=False) as dati:
         motion = dati["movimento"]
         hr = dati["battito"]
         fasi = dati["fasi"]
+
     # Misura quanto la magnitudine dei tre assi si discosta da 1 g.
     magnitude = np.abs(np.linalg.norm(motion[:, 1:4], axis=1) - 1.0)
     mt = motion[:, 0]
     ht, heart = hr[:, 0], hr[:, 1]
     attesi = crea_indice_intervalli(subject, mt, ht, fasi)
+
     # Controlla che gli indici corrispondano ancora ai campioni.
     if not intervalli.equals(attesi):
         raise ValueError(f"Campioni cambiati: rigenerare gli intervalli di {subject}")
     rows = []
+
     # Usa solo intervalli con entrambi i sensori e una fase valida.
     for riga in intervalli.loc[intervalli.valido].itertuples(index=False):
         timestamp, stage = riga.epoch_start_seconds, riga.source_stage
@@ -97,15 +105,18 @@ def calcola_statistiche_persona(puliti: Path, subject: str, intervalli: pd.DataF
         rows.append(row)
     return pd.DataFrame(rows)
 
+
 def calcola_variabili_modello(a: pd.DataFrame) -> pd.DataFrame:
     """Dalle statistiche costruisce le 25 variabili e aggiunge la fase del sonno."""
     if a.empty:
         raise ValueError("No complete epochs")
     elapsed = a.epoch_start_seconds.to_numpy() - float(a.epoch_start_seconds.iloc[0])
+
     # Ore dalla prima riga valida.
     hours = formatta_sei_decimali(elapsed / 3600)
     last_jump_index = None
     since_jump = []
+
     # Dopo un salto conta le righe valide: eventuali buchi non vengono contati.
     for i, mean in enumerate(a.he_mean):
         since_jump.append(float(hours[i] * 60) if last_jump_index is None
@@ -113,6 +124,7 @@ def calcola_variabili_modello(a: pd.DataFrame) -> pd.DataFrame:
         if i and abs(mean - a.he_mean.iloc[i-1]) >= 5:
             last_jump_index = i
     log = np.log1p  # log(1 + valore): comprime i valori grandi, accetta anche zero.
+
     # Costruisce le colonne richieste dal modello.
     f = pd.DataFrame({
         "motion_hist5m_mag_max_log1p": log(a.m5_max),
@@ -149,6 +161,7 @@ def calcola_variabili_modello(a: pd.DataFrame) -> pd.DataFrame:
         raise ValueError("Nonfinite feature value")
     return f
 
+
 def dividi_training_test(tabella, quota_training=QUOTA_TRAINING, seed=None):
     """Estrae persone a caso e avvicina il rapporto di righe alla quota richiesta."""
     if not 0 < quota_training < 1:
@@ -160,6 +173,7 @@ def dividi_training_test(tabella, quota_training=QUOTA_TRAINING, seed=None):
     if len(conteggi) < 2:
         raise ValueError("Servono almeno due persone per separare training e test.")
     casuale = np.random.default_rng(seed)
+
     # Prova gruppi casuali e tiene quello col rapporto di righe piu vicino.
     migliore = None
     for _ in range(100):
@@ -168,14 +182,17 @@ def dividi_training_test(tabella, quota_training=QUOTA_TRAINING, seed=None):
         taglio = int(np.argmin(scarti)) + 1
         if migliore is None or scarti[taglio - 1] < migliore[0]:
             migliore = (scarti[taglio - 1], ordine.index[:taglio])
+
     # Una persona resta interamente in uno dei due insiemi.
     nel_training = tabella.subject_id.isin(migliore[1])
     training, test = tabella.loc[nel_training], tabella.loc[~nel_training]
     if not training[COLONNE_MODELLO].merge(test[COLONNE_MODELLO], how="inner").empty:
         raise ValueError("Righe con variabili identiche tra training e test.")
+
     # Mescola anche l'ordine delle righe di ciascuna tabella.
     return tuple(parte.iloc[casuale.permutation(len(parte))].reset_index(drop=True)
                  for parte in [training, test])
+
 
 def salva_training_test(tabella, uscita, quota_training=QUOTA_TRAINING, seed=None):
     """Divide a caso, salva i CSV e annota la provenienza delle righe estratte."""
@@ -190,6 +207,7 @@ def salva_training_test(tabella, uscita, quota_training=QUOTA_TRAINING, seed=Non
         print(f"{split}: {len(parte)} righe ({len(parte) / len(tabella):.2%}), {parte.subject_id.nunique()} persone", flush=True)
     # E un resoconto dell'estrazione, non una selezione da rileggere al prossimo avvio.
     pd.concat(provenienza, ignore_index=True).to_csv(uscita / "suddivisione.csv", index=False)
+
 
 def esegui_tabelle() -> None:
     """Calcola le variabili di tutte le persone, le unisce e salva i CSV finali."""
@@ -220,6 +238,7 @@ def esegui_tabelle() -> None:
         # Le statistiche intermedie restano in memoria, non vengono salvate.
         tabelle.append(calcola_variabili_modello(statistiche))
         print(f"{percorso.stem}: calcolate le variabili di {len(statistiche)} intervalli", flush=True)
+
     # Unisce le persone in una sola tabella.
     completa = pd.concat(tabelle, ignore_index=True)
     uscita.mkdir(parents=True, exist_ok=True)
